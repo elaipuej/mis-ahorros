@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Ahorros">
+<meta name="theme-color" content="#0f766e">
+<title>Mis Ahorros</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root { --bg:#f3f5f4; --card:#fff; --pri:#0f766e; --text:#1f2937; --muted:#6b7280; --red:#dc2626; --green:#15803d; }
+* { box-sizing: border-box; }
+html, body { margin:0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg); color: var(--text);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  -webkit-tap-highlight-color: transparent;
+}
+header {
+  position: sticky; top: 0; z-index: 5;
+  background: var(--pri); color: #fff; padding: 18px 20px 22px;
+  border-radius: 0 0 22px 22px;
+}
+header .label { font-size: .85rem; opacity: .85; }
+header .total { font-size: 2rem; font-weight: 700; margin-top: 2px; }
+main { padding: 16px; }
+h2 { font-size: 1.05rem; margin: 8px 0 12px; }
+.card {
+  background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 10px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.06);
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer;
+}
+.card .name { font-weight: 600; }
+.card .sub { font-size: .8rem; color: var(--muted); margin-top: 2px; }
+.amount { font-weight: 600; white-space: nowrap; }
+.pos { color: var(--green); }
+.neg { color: var(--red); }
+.empty { text-align: center; color: var(--muted); padding: 40px 10px; font-size: .95rem; }
+nav {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
+  display: flex; background: #fff; border-top: 1px solid #e5e7eb;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+nav button {
+  flex: 1; padding: 10px 0 12px; border: 0; background: none;
+  font-size: .78rem; color: var(--muted); cursor: pointer;
+}
+nav button.active { color: var(--pri); font-weight: 600; }
+nav .ico { display: block; font-size: 1.25rem; margin-bottom: 2px; }
+.btn {
+  border: 0; border-radius: 12px; padding: 12px 14px; font-size: .95rem; font-weight: 600;
+  cursor: pointer; width: 100%; margin-top: 6px;
+}
+.btn-pri { background: var(--pri); color: #fff; }
+.btn-ok { background: var(--green); color: #fff; }
+.btn-red { background: #fee2e2; color: var(--red); }
+.btn-ghost { background: #e5e7eb; color: var(--text); }
+.row { display: flex; gap: 8px; }
+.row > .btn { margin-top: 6px; }
+.sheet-bg {
+  position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 20;
+  display: none; align-items: flex-end;
+}
+.sheet-bg.open { display: flex; }
+.sheet {
+  background: #fff; width: 100%; max-height: 90vh; overflow-y: auto;
+  border-radius: 18px 18px 0 0; padding: 20px;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom));
+}
+.sheet h3 { margin: 0 0 14px; font-size: 1.1rem; }
+label { font-size: .85rem; color: var(--muted); display: block; margin-top: 6px; }
+input, select {
+  width: 100%; padding: 12px; border: 1px solid #d1d5db; border-radius: 10px;
+  font-size: 16px; margin-top: 4px; background: #fff;
+}
+.mov { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #f0f0f0; font-size: .92rem; }
+.mov .sub { font-size: .78rem; color: var(--muted); }
+.mov button { background: none; border: 0; color: var(--red); font-size: 1.1rem; cursor: pointer; padding: 4px 6px; }
+.toast {
+  position: fixed; top: calc(16px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  background: #111; color: #fff; padding: 10px 16px; border-radius: 10px;
+  font-size: .9rem; display: none; z-index: 99; max-width: 90%; text-align: center;
+}
+.hint { font-size: .8rem; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="label" id="hdrLabel">Patrimonio total</div>
+  <div class="total" id="total">0,00 €</div>
+</header>
+
+<main id="view"></main>
+
+<nav>
+  <button data-tab="cuentas" class="active"><span class="ico">🏦</span>Cuentas</button>
+  <button data-tab="movimientos"><span class="ico">📋</span>Movimientos</button>
+  <button data-tab="ajustes"><span class="ico">⚙️</span>Ajustes</button>
+</nav>
+
+<div class="sheet-bg" id="sheetBg"><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+<input type="file" id="importFile" accept="application/json" style="display:none">
+
+<script>
+const CFG_KEY = 'ahorros_supabase_cfg';
+let sb = null;
+let accounts = [];
+let transactions = [];
+let currentTab = 'cuentas';
+let loading = false;
+
+const $ = s => document.querySelector(s);
+const eur = n => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+const ACCOUNT_TYPES = ['Cuenta corriente', 'Cuenta de ahorro', 'Inversión', 'Efectivo', 'Fondo de emergencia', 'Otra'];
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.style.display = 'none', 2800);
+}
+
+function getCfg() {
+  try { return JSON.parse(localStorage.getItem(CFG_KEY)) || null; } catch { return null; }
+}
+
+function initSupabase() {
+  const c = getCfg();
+  if (!c || !c.url || !c.key) { sb = null; return false; }
+  sb = window.supabase.createClient(c.url, c.key);
+  return true;
+}
+
+async function loadAll() {
+  if (!sb) return;
+  loading = true;
+  const [a, t] = await Promise.all([
+    sb.from('accounts').select('*').order('created_at', { ascending: true }),
+    sb.from('transactions').select('*').order('date', { ascending: false }).order('created_at', { ascending: false })
+  ]);
+  loading = false;
+  if (a.error) throw a.error;
+  if (t.error) throw t.error;
+  accounts = a.data || [];
+  transactions = t.data || [];
+}
+
+function balanceOf(acc) {
+  let b = Number(acc.initial_balance) || 0;
+  for (const t of transactions) {
+    if (t.account_id !== acc.id) continue;
+    b += t.type === 'ingreso' ? Number(t.amount) : -Number(t.amount);
+  }
+  return b;
+}
+
+function totalBalance() {
+  return accounts.reduce((s, a) => s + balanceOf(a), 0);
+}
+
+function accountName(id) {
+  const a = accounts.find(x => x.id === id);
+  return a ? a.name : 'Cuenta eliminada';
+}
+
+function render() {
+  $('#total').textContent = eur(totalBalance());
+  document.querySelectorAll('nav button').forEach(b =>
+    b.classList.toggle('active', b.dataset.tab === currentTab));
+
+  if (!sb) {
+    $('#view').innerHTML = `
+      <div class="empty">
+        Para empezar, configura la conexión con Supabase en <b>Ajustes</b>.
+      </div>`;
+    if (currentTab !== 'ajustes') return;
+  }
+
+  if (currentTab === 'cuentas') renderAccounts();
+  else if (currentTab === 'movimientos') renderMovements();
+  else renderSettings();
+}
+
+function renderAccounts() {
+  if (!sb) return;
+  let html = `<h2>Mis cuentas</h2>`;
+  if (!accounts.length) {
+    html += `<div class="empty">Aún no tienes cuentas.<br>Pulsa el botón + para crear una.</div>`;
+  } else {
+    html += accounts.map(a => {
+      const bal = balanceOf(a);
+      return `
+        <div class="card" data-acc="${a.id}">
+          <div>
+            <div class="name">${esc(a.name)}</div>
+            <div class="sub">${esc(a.type)}</div>
+          </div>
+          <div class="amount ${bal >= 0 ? 'pos' : 'neg'}">${eur(bal)}</div>
+        </div>`;
+    }).join('');
+  }
+  html += `<button class="btn btn-pri" id="addAcc">+ Nueva cuenta</button>`;
+  $('#view').innerHTML = html;
+
+  document.querySelectorAll('[data-acc]').forEach(el =>
+    el.addEventListener('click', () => openAccountSheet(el.dataset.acc)));
+  $('#addAcc').addEventListener('click', openNewAccountSheet);
+}
+
+function renderMovements() {
+  if (!sb) return;
+  let html = `<h2>Todos los movimientos</h2>`;
+  if (!transactions.length) {
+    html += `<div class="empty">No hay movimientos todavía.</div>`;
+  } else {
+    html += `<div class="card" style="display:block;cursor:default">` +
+      transactions.map(t => `
+        <div class="mov">
+          <div>
+            <div>${t.type === 'ingreso' ? '➕' : '➖'} ${esc(accountName(t.account_id))}</div>
+            <div class="sub">${esc(t.date)}${t.note ? ' · ' + esc(t.note) : ''}</div>
+          </div>
+          <div class="amount ${t.type === 'ingreso' ? 'pos' : 'neg'}">
+            ${t.type === 'ingreso' ? '+' : '−'}${eur(t.amount)}
+          </div>
+        </div>`).join('') + `</div>`;
+  }
+  $('#view').innerHTML = html;
+}
+
+function renderSettings() {
+  const c = getCfg() || {};
+  $('#view').innerHTML = `
+    <h2>Conexión con Supabase</h2>
+    <div class="card" style="display:block;cursor:default">
+      <label>URL del proyecto</label>
+      <input id="cfgUrl" placeholder="https://xxxx.supabase.co" value="${esc(c.url)}">
+      <label>Clave anon (public)</label>
+      <input id="cfgKey" placeholder="eyJhbGciOi..." value="${esc(c.key)}">
+      <button class="btn btn-pri" id="saveCfg">Guardar y conectar</button>
+      <div class="hint">Estos datos se guardan solo en este dispositivo, no en el código de la app.</div>
+    </div>
+
+    <h2>Copia de seguridad</h2>
+    <div class="card" style="display:block;cursor:default">
+      <button class="btn btn-ok" id="exportBtn">⬇️ Exportar datos (JSON)</button>
+      <button class="btn btn-ghost" id="importBtn">⬆️ Importar datos (JSON)</button>
+      <div class="hint">La importación añade o actualiza las cuentas y movimientos del archivo.</div>
+    </div>`;
+
+  $('#saveCfg').addEventListener('click', async () => {
+    const url = $('#cfgUrl').value.trim();
+    const key = $('#cfgKey').value.trim();
+    if (!url || !key) return toast('Rellena URL y clave');
+    localStorage.setItem(CFG_KEY, JSON.stringify({ url, key }));
+    try {
+      initSupabase();
+      await loadAll();
+      toast('Conectado correctamente');
+      currentTab = 'cuentas';
+      render();
+    } catch (e) {
+      toast('Error: ' + e.message);
+    }
+  });
+  $('#exportBtn').addEventListener('click', exportData);
+  $('#importBtn').addEventListener('click', () => $('#importFile').click());
+}
+
+/* ---------- Hojas emergentes ---------- */
+
+function openSheet(html) {
+  $('#sheet').innerHTML = html;
+  $('#sheetBg').classList.add('open');
+}
+function closeSheet() {
+  $('#sheetBg').classList.remove('open');
+}
+$('#sheetBg').addEventListener('click', e => { if (e.target.id === 'sheetBg') closeSheet(); });
+
+function openNewAccountSheet() {
+  openSheet(`
+    <h3>Nueva cuenta</h3>
+    <label>Nombre</label>
+    <input id="aName" placeholder="Ej. Cuenta ING">
+    <label>Tipo</label>
+    <select id="aType">${ACCOUNT_TYPES.map(t => `<option>${t}</option>`).join('')}</select>
+    <label>Saldo inicial (€)</label>
+    <input id="aBal" type="number" step="0.01" inputmode="decimal" value="0">
+    <button class="btn btn-pri" id="aSave">Crear cuenta</button>
+    <button class="btn btn-ghost" id="aCancel">Cancelar</button>`);
+
+  $('#aCancel').addEventListener('click', closeSheet);
+  $('#aSave').addEventListener('click', async () => {
+    const name = $('#aName').value.trim();
+    if (!name) return toast('Escribe un nombre');
+    const { error } = await sb.from('accounts').insert({
+      name,
+      type: $('#aType').value,
+      initial_balance: Number($('#aBal').value) || 0
+    });
+    if (error) return toast('Error: ' + error.message);
+    closeSheet();
+    await refresh('Cuenta creada');
+  });
+}
+
+function openAccountSheet(id) {
+  const a = accounts.find(x => x.id === id);
+  if (!a) return;
+  const movs = transactions.filter(t => t.account_id === id);
+  openSheet(`
+    <h3>${esc(a.name)}</h3>
+    <div class="sub" style="color:var(--muted);margin-top:-10px">${esc(a.type)}</div>
+    <div class="total" style="font-size:1.8rem;font-weight:700;margin:12px 0 4px;color:${balanceOf(a) >= 0 ? 'var(--green)' : 'var(--red)'}">${eur(balanceOf(a))}</div>
+    <div class="row">
+      <button class="btn btn-ok" id="btnIn">+ Ingreso</button>
+      <button class="btn btn-red" id="btnOut">− Retirada</button>
+    </div>
+    <h2 style="margin-top:18px">Movimientos</h2>
+    ${movs.length ? movs.map(t => `
+      <div class="mov">
+        <div>
+          <div class="${t.type === 'ingreso' ? 'pos' : 'neg'}">${t.type === 'ingreso' ? '+' : '−'}${eur(t.amount)}</div>
+          <div class="sub">${esc(t.date)}${t.note ? ' · ' + esc(t.note) : ''}</div>
+        </div>
+        <button data-del="${t.id}" title="Eliminar">🗑</button>
+      </div>`).join('') : `<div class="hint">Sin movimientos.</div>`}
+    <button class="btn btn-red" id="btnDelAcc" style="margin-top:20px">Eliminar cuenta</button>
+    <button class="btn btn-ghost" id="btnClose">Cerrar</button>`);
+
+  $('#btnIn').addEventListener('click', () => openTxSheet(id, 'ingreso'));
+  $('#btnOut').addEventListener('click', () => openTxSheet(id, 'retirada'));
+  $('#btnClose').addEventListener('click', closeSheet);
+  $('#btnDelAcc').addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar la cuenta "${a.name}" y todos sus movimientos?`)) return;
+    const { error } = await sb.from('accounts').delete().eq('id', id);
+    if (error) return toast('Error: ' + error.message);
+    closeSheet();
+    await refresh('Cuenta eliminada');
+  });
+  document.querySelectorAll('[data-del]').forEach(btn =>
+    btn.addEventListener('click', async () => {
+      if (!confirm('¿Eliminar este movimiento?')) return;
+      const { error } = await sb.from('transactions').delete().eq('id', btn.dataset.del);
+      if (error) return toast('Error: ' + error.message);
+      openAccountSheet(id);
+      await refresh('Movimiento eliminado', false);
+    }));
+}
+
+function openTxSheet(accountId, type) {
+  const label = type === 'ingreso' ? 'Ingreso' : 'Retirada';
+  openSheet(`
+    <h3>${label} en ${esc(accounts.find(x => x.id === accountId)?.name)}</h3>
+    <label>Importe (€)</label>
+    <input id="tAmt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
+    <label>Fecha</label>
+    <input id="tDate" type="date" value="${today()}">
+    <label>Nota (opcional)</label>
+    <input id="tNote" placeholder="Ej. Nómina">
+    <button class="btn ${type === 'ingreso' ? 'btn-ok' : 'btn-red'}" id="tSave">Guardar ${label.toLowerCase()}</button>
+    <button class="btn btn-ghost" id="tCancel">Cancelar</button>`);
+
+  $('#tCancel').addEventListener('click', () => openAccountSheet(accountId));
+  $('#tSave').addEventListener('click', async () => {
+    const amount = Number($('#tAmt').value);
+    if (!amount || amount <= 0) return toast('Introduce un importe mayor que 0');
+    const { error } = await sb.from('transactions').insert({
+      account_id: accountId,
+      type,
+      amount,
+      date: $('#tDate').value || today(),
+      note: $('#tNote').value.trim() || null
+    });
+    if (error) return toast('Error: ' + error.message);
+    closeSheet();
+    await refresh(label + ' registrado');
+  });
+}
+
+/* ---------- Exportar / importar ---------- */
+
+function exportData() {
+  const payload = {
+    app: 'mis-ahorros',
+    version: 1,
+    exported_at: new Date().toISOString(),
+    accounts,
+    transactions
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `ahorros-${today()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('Copia exportada');
+}
+
+$('#importFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || !sb) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data.accounts) || !Array.isArray(data.transactions)) {
+      return toast('El archivo no tiene el formato correcto');
+    }
+    if (!confirm(`Importar ${data.accounts.length} cuentas y ${data.transactions.length} movimientos?`)) return;
+
+    const cleanAcc = data.accounts.map(({ id, name, type, initial_balance, created_at }) =>
+      ({ id, name, type, initial_balance, created_at }));
+    const cleanTx = data.transactions.map(({ id, account_id, type, amount, date, note, created_at }) =>
+      ({ id, account_id, type, amount, date, note, created_at }));
+
+    if (cleanAcc.length) {
+      const r1 = await sb.from('accounts').upsert(cleanAcc, { onConflict: 'id' });
+      if (r1.error) throw r1.error;
+    }
+    if (cleanTx.length) {
+      const r2 = await sb.from('transactions').upsert(cleanTx, { onConflict: 'id' });
+      if (r2.error) throw r2.error;
+    }
+    await refresh('Importación completada');
+  } catch (err) {
+    toast('Error al importar: ' + err.message);
+  }
+});
+
+/* ---------- Navegación y refresco ---------- */
+
+async function refresh(msg, rerender = true) {
+  try {
+    await loadAll();
+    if (msg) toast(msg);
+  } catch (e) {
+    toast('Error de conexión: ' + e.message);
+  }
+  if (rerender) render();
+  else render();
+}
+
+document.querySelectorAll('nav button').forEach(btn =>
+  btn.addEventListener('click', () => {
+    currentTab = btn.dataset.tab;
+    render();
+  }));
+
+(async function start() {
+  if (initSupabase()) {
+    $('#view').innerHTML = `<div class="empty">Cargando…</div>`;
+    try { await loadAll(); } catch (e) { toast('Error de conexión: ' + e.message); }
+  }
+  render();
+})();
+</script>
+</body>
+</html>
