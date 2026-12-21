@@ -120,6 +120,7 @@ const eur = n => new Intl.NumberFormat('es-ES', { style: 'currency', currency: '
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today = () => new Date().toISOString().slice(0, 10);
 const ACCOUNT_TYPES = ['Cuenta corriente', 'Cuenta de ahorro', 'Inversión', 'Efectivo', 'Fondo de emergencia', 'Otra'];
+const CONCEPTS = ['Alquiler Flaco', 'Alquiler Alejandra', 'Ahorro Rodrigo', 'Ahorro Jhasmin'];
 
 function toast(msg) {
   const t = $('#toast');
@@ -366,21 +367,31 @@ function openTxSheet(accountId, type) {
     <input id="tAmt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
     <label>Fecha</label>
     <input id="tDate" type="date" value="${today()}">
-    <label>Nota (opcional)</label>
-    <input id="tNote" placeholder="Ej. Nómina">
+    <label>Concepto</label>
+    <select id="tConcept">
+      ${CONCEPTS.map(c => `<option>${esc(c)}</option>`).join('')}
+      <option value="__otro__">Otro (escribir)...</option>
+    </select>
+    <input id="tConceptOther" placeholder="Escribe el concepto" style="display:none;margin-top:8px">
     <button class="btn ${type === 'ingreso' ? 'btn-ok' : 'btn-red'}" id="tSave">Guardar ${label.toLowerCase()}</button>
     <button class="btn btn-ghost" id="tCancel">Cancelar</button>`);
 
   $('#tCancel').addEventListener('click', () => openAccountSheet(accountId));
+  $('#tConcept').addEventListener('change', e => {
+    $('#tConceptOther').style.display = e.target.value === '__otro__' ? 'block' : 'none';
+  });
   $('#tSave').addEventListener('click', async () => {
     const amount = Number($('#tAmt').value);
     if (!amount || amount <= 0) return toast('Introduce un importe mayor que 0');
+    const sel = $('#tConcept').value;
+    const concept = sel === '__otro__' ? $('#tConceptOther').value.trim() : sel;
+    if (!concept) return toast('Escribe el concepto');
     const { error } = await sb.from('transactions').insert({
       account_id: accountId,
       type,
       amount,
       date: $('#tDate').value || today(),
-      note: $('#tNote').value.trim() || null
+      note: concept
     });
     if (error) return toast('Error: ' + error.message);
     closeSheet();
